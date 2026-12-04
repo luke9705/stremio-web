@@ -87,7 +87,7 @@ const Streams = ({ streams, video, type, canMarkWatched, title, onBack, onEpisod
     const { openVideos } = useEpisodeNavigation();
     const mobile = useMemo(() => isMobileDevice(), []);
     const [showUhd, setShowUhd] = useState(false);
-    const { groups, loadingCount, total, hiddenCount } = useStreamsByAddon(streams, { hideHeavy: mobile && !showUhd, preferDirect: mobile });
+    const { groups, loadingCount, total, hiddenCount } = useStreamsByAddon(streams, { hideHeavy: mobile && !showUhd, preferDirect: true });
     const [selectedAddon, setSelectedAddon] = useState(ALL_ADDONS_KEY);
     const effectiveSelectedAddon = groups.some(({ addon }) => addon.transportUrl === selectedAddon) ? selectedAddon : ALL_ADDONS_KEY;
 
