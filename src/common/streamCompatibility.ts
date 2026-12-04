@@ -6,8 +6,8 @@ type Compatibility = 'direct' | 'transcode' | 'unknown';
 
 const HEVC = /\b(h\.?265|x265|hevc)\b/i;
 const H264 = /\b(h\.?264|x264|avc)\b/i;
-const BAD_AUDIO = /\b(ddp[\d.]*|e-?ac-?3|ac-?3|dts([-_ ]?hd)?|truehd|atmos|flac|opus|pcm)\b/i;
-const GOOD_AUDIO = /\b(aac([-_ ]?lc)?|mp3)\b/i;
+const BAD_AUDIO = /\b(?:ddp|e-?ac-?3|ac-?3|dts(?:[-_ ]?hd)?|truehd|atmos|flac|opus|pcm)\d*/i;
+const GOOD_AUDIO = /\b(?:aac|mp3)\d*/i;
 
 const text = (stream?: Stream | null): string =>
     stream ? `${stream.name ?? ''} ${stream.description ?? ''}` : '';
