@@ -11,6 +11,7 @@ import SegmentedControl from 'stremio/components/SegmentedControl';
 import { useProfile } from 'stremio/common';
 import useMediaQuery from 'stremio/common/useMediaQuery';
 import isMobileDevice from 'stremio/common/isMobileDevice';
+import { isSmallDisplay, probeCapabilities, supportsHevc } from 'stremio/common/deviceCapabilities';
 import useStreamingServer from 'stremio/common/useStreamingServer';
 import { getEpisodeLabel } from 'stremio/common/format';
 import Panel from '../Panel';
@@ -86,8 +87,24 @@ const Streams = ({ streams, video, type, canMarkWatched, title, onBack, onEpisod
     const goBack = useGoBack();
     const { openVideos } = useEpisodeNavigation();
     const mobile = useMemo(() => isMobileDevice(), []);
+    // Start from the cheap guess, replace it with what the platform reports.
+    const [capabilities, setCapabilities] = useState(() => ({ uhd: !isSmallDisplay(), hevc: supportsHevc(), measured: false }));
+    useEffect(() => {
+        let cancelled = false;
+        probeCapabilities().then((result) => {
+            if (!cancelled && result.measured) {
+                setCapabilities(result);
+            }
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, []);
+    // Measured beats guessed: trust the platform, else fall back to the phone/screen heuristics.
+    const hideUhd = capabilities.measured ? !capabilities.uhd : (mobile || !capabilities.uhd);
+    const hideHevc = !capabilities.hevc;
     const [showUhd, setShowUhd] = useState(false);
-    const { groups, loadingCount, total, hiddenCount } = useStreamsByAddon(streams, { hideHeavy: mobile && !showUhd, preferDirect: true });
+    const { groups, loadingCount, total, hiddenCount } = useStreamsByAddon(streams, { hideUhd: hideUhd && !showUhd, hideHevc: hideHevc && !showUhd, preferDirect: true });
     const [selectedAddon, setSelectedAddon] = useState(ALL_ADDONS_KEY);
     const effectiveSelectedAddon = groups.some(({ addon }) => addon.transportUrl === selectedAddon) ? selectedAddon : ALL_ADDONS_KEY;
 
@@ -189,10 +206,10 @@ const Streams = ({ streams, video, type, canMarkWatched, title, onBack, onEpisod
             }
             <OfflineNotice />
             {
-                mobile && hiddenCount > 0 ?
+                hiddenCount > 0 ?
                     <div className={styles['heavy-notice']}>
                         <div className={styles['heavy-label']}>
-                            {showUhd ? `${hiddenCount} heavy` : `${hiddenCount} 4K/1440p/HEVC hidden on this device`}
+                            {showUhd ? `${hiddenCount} heavy` : `${hiddenCount} heavy streams hidden on this device`}
                         </div>
                         <Button className={styles['heavy-toggle']} onClick={() => setShowUhd((value) => !value)}>
                             {showUhd ? 'Hide' : 'Show'}
@@ -223,7 +240,7 @@ const Streams = ({ streams, video, type, canMarkWatched, title, onBack, onEpisod
                                     :
                                     null
                             }
-                            <Message label={hiddenCount > 0 && mobile ? 'Only 4K/HEVC streams available — use Show above.' : t('NO_STREAM')}>
+                            <Message label={hiddenCount > 0 ? 'Only heavy streams available — use Show above.' : t('NO_STREAM')}>
                                 {installAddons}
                             </Message>
                         </div>

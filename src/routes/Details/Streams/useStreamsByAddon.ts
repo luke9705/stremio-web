@@ -2,7 +2,7 @@
 
 import { useMemo } from 'react';
 import useModelState from 'stremio/common/useModelState';
-import { countHeavyStreams, isHeavyStream } from 'stremio/common/heavyStreams';
+import { isUhdStream, isHevcStream } from 'stremio/common/heavyStreams';
 import { sortByCompatibility } from 'stremio/common/streamCompatibility';
 
 type StreamGroup = {
@@ -19,8 +19,10 @@ type StreamsByAddon = {
 };
 
 type StreamsByAddonOptions = {
-    // Drop 4K/1440p and HEVC streams from the list (mobile devices).
-    hideHeavy?: boolean,
+    // Drop 4K/1440p streams (screen too small to show them).
+    hideUhd?: boolean,
+    // Drop HEVC/x265 streams (browser cannot decode them).
+    hideHevc?: boolean,
     // Put likely direct-play streams first (mobile devices).
     preferDirect?: boolean,
 };
@@ -31,7 +33,7 @@ const mapTitles = (ctx: Ctx) => ({
         .map(({ addon, title }) => ({ transportUrl: addon.transportUrl, title: title as string })),
 });
 
-const useStreamsByAddon = (streams: MetaDetails['streams'], { hideHeavy = false, preferDirect = false }: StreamsByAddonOptions = {}): StreamsByAddon => {
+const useStreamsByAddon = (streams: MetaDetails['streams'], { hideUhd = false, hideHevc = false, preferDirect = false }: StreamsByAddonOptions = {}): StreamsByAddon => {
     const { titles } = useModelState({ model: 'ctx', action: null, map: mapTitles }) as ReturnType<typeof mapTitles>;
     return useMemo(() => {
         const groups: StreamGroup[] = [];
@@ -44,8 +46,9 @@ const useStreamsByAddon = (streams: MetaDetails['streams'], { hideHeavy = false,
             } else if (content.type === 'Ready' && content.content.length > 0) {
                 const name = titles.find(({ transportUrl }) => transportUrl === addon.transportUrl)?.title ?? addon.manifest.name;
                 const readyStreams = content.content as Stream[];
-                hiddenCount += countHeavyStreams(readyStreams);
-                const filtered = hideHeavy ? readyStreams.filter((stream) => !isHeavyStream(stream)) : readyStreams;
+                const filtered = readyStreams.filter((stream) =>
+                    !((hideUhd && isUhdStream(stream)) || (hideHevc && isHevcStream(stream))));
+                hiddenCount += readyStreams.length - filtered.length;
                 const streams = preferDirect ? sortByCompatibility(filtered) : filtered;
                 if (streams.length > 0) {
                     groups.push({ addon, name, streams });
@@ -60,7 +63,7 @@ const useStreamsByAddon = (streams: MetaDetails['streams'], { hideHeavy = false,
             total,
             hiddenCount,
         };
-    }, [streams, titles, hideHeavy, preferDirect]);
+    }, [streams, titles, hideUhd, hideHevc, preferDirect]);
 };
 
 export type { StreamGroup };
