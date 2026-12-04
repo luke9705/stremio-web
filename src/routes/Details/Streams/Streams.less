@@ -196,6 +196,42 @@
     }
 }
 
+.streams {
+    .uhd-notice {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem;
+        margin-bottom: 0.75rem;
+        padding: 0.5rem 0.75rem;
+        border-radius: var(--border-radius);
+        background-color: var(--overlay-background-color);
+        font-size: 0.8125rem;
+
+        .uhd-label {
+            color: var(--foreground-color);
+            opacity: 0.9;
+        }
+
+        .uhd-toggle {
+            flex: none;
+            padding: 0.25rem 0.75rem;
+            border-radius: var(--border-radius);
+            font-size: 0.8125rem;
+            font-weight: 600;
+            color: var(--foreground-color);
+            background-color: var(--surface-background-color);
+            transition: background-color 0.15s ease;
+
+            &:hover,
+            &:focus-visible {
+                background-color: var(--action-background-color);
+            }
+        }
+    }
+}
+
 @media @mobile {
     .streams {
         .title-row {

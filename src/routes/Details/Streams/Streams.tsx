@@ -10,6 +10,7 @@ import MultiselectMenu from 'stremio/components/MultiselectMenu';
 import SegmentedControl from 'stremio/components/SegmentedControl';
 import { useProfile } from 'stremio/common';
 import useMediaQuery from 'stremio/common/useMediaQuery';
+import isMobileDevice from 'stremio/common/isMobileDevice';
 import useStreamingServer from 'stremio/common/useStreamingServer';
 import { getEpisodeLabel } from 'stremio/common/format';
 import Panel from '../Panel';
@@ -84,7 +85,9 @@ const Streams = ({ streams, video, type, canMarkWatched, title, onBack, onEpisod
     const isTouch = useMediaQuery('(hover: none) and (pointer: coarse)');
     const goBack = useGoBack();
     const { openVideos } = useEpisodeNavigation();
-    const { groups, loadingCount, total } = useStreamsByAddon(streams);
+    const mobile = useMemo(() => isMobileDevice(), []);
+    const [showUhd, setShowUhd] = useState(false);
+    const { groups, loadingCount, total, uhdCount } = useStreamsByAddon(streams, { hideUhd: mobile && !showUhd });
     const [selectedAddon, setSelectedAddon] = useState(ALL_ADDONS_KEY);
     const effectiveSelectedAddon = groups.some(({ addon }) => addon.transportUrl === selectedAddon) ? selectedAddon : ALL_ADDONS_KEY;
 
@@ -185,6 +188,19 @@ const Streams = ({ streams, video, type, canMarkWatched, title, onBack, onEpisod
                     null
             }
             <OfflineNotice />
+            {
+                mobile && uhdCount > 0 ?
+                    <div className={styles['uhd-notice']}>
+                        <div className={styles['uhd-label']}>
+                            {showUhd ? `${uhdCount} 4K` : `${uhdCount} 4K hidden on this device`}
+                        </div>
+                        <Button className={styles['uhd-toggle']} onClick={() => setShowUhd((value) => !value)}>
+                            {showUhd ? 'Hide 4K' : 'Show 4K'}
+                        </Button>
+                    </div>
+                    :
+                    null
+            }
             <div className={classNames(styles['loading-line'], { [styles['active']]: loadingCount > 0 })} role={'status'} aria-label={loadingCount > 0 ? loadingLabel : undefined} aria-hidden={loadingCount === 0} />
         </React.Fragment>
     );
@@ -207,7 +223,7 @@ const Streams = ({ streams, video, type, canMarkWatched, title, onBack, onEpisod
                                     :
                                     null
                             }
-                            <Message label={t('NO_STREAM')}>
+                            <Message label={uhdCount > 0 && mobile ? 'Only 4K streams available — use Show 4K above.' : t('NO_STREAM')}>
                                 {installAddons}
                             </Message>
                         </div>
