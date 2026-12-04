@@ -1,7 +1,7 @@
 // Copyright (C) 2017-2026 Smart code 203358507
 
 // Detects a phone/tablet browser. Used to adapt the stream list on small
-// touch devices (see uhdStreams.ts).
+// touch devices (see heavyStreams.ts).
 const MOBILE_UA = /android|iphone|ipod|ipad|iemobile|opera mini|windows phone|mobile|silk|kindle/i;
 
 const isMobileDevice = (): boolean => {

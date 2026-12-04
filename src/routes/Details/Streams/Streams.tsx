@@ -87,7 +87,7 @@ const Streams = ({ streams, video, type, canMarkWatched, title, onBack, onEpisod
     const { openVideos } = useEpisodeNavigation();
     const mobile = useMemo(() => isMobileDevice(), []);
     const [showUhd, setShowUhd] = useState(false);
-    const { groups, loadingCount, total, uhdCount } = useStreamsByAddon(streams, { hideUhd: mobile && !showUhd });
+    const { groups, loadingCount, total, hiddenCount } = useStreamsByAddon(streams, { hideHeavy: mobile && !showUhd });
     const [selectedAddon, setSelectedAddon] = useState(ALL_ADDONS_KEY);
     const effectiveSelectedAddon = groups.some(({ addon }) => addon.transportUrl === selectedAddon) ? selectedAddon : ALL_ADDONS_KEY;
 
@@ -189,13 +189,13 @@ const Streams = ({ streams, video, type, canMarkWatched, title, onBack, onEpisod
             }
             <OfflineNotice />
             {
-                mobile && uhdCount > 0 ?
-                    <div className={styles['uhd-notice']}>
-                        <div className={styles['uhd-label']}>
-                            {showUhd ? `${uhdCount} 4K/1440p` : `${uhdCount} 4K/1440p hidden on this device`}
+                mobile && hiddenCount > 0 ?
+                    <div className={styles['heavy-notice']}>
+                        <div className={styles['heavy-label']}>
+                            {showUhd ? `${hiddenCount} heavy` : `${hiddenCount} 4K/1440p/HEVC hidden on this device`}
                         </div>
-                        <Button className={styles['uhd-toggle']} onClick={() => setShowUhd((value) => !value)}>
-                            {showUhd ? 'Hide 4K' : 'Show 4K'}
+                        <Button className={styles['heavy-toggle']} onClick={() => setShowUhd((value) => !value)}>
+                            {showUhd ? 'Hide' : 'Show'}
                         </Button>
                     </div>
                     :
@@ -223,7 +223,7 @@ const Streams = ({ streams, video, type, canMarkWatched, title, onBack, onEpisod
                                     :
                                     null
                             }
-                            <Message label={uhdCount > 0 && mobile ? 'Only 4K streams available — use Show 4K above.' : t('NO_STREAM')}>
+                            <Message label={hiddenCount > 0 && mobile ? 'Only 4K/HEVC streams available — use Show above.' : t('NO_STREAM')}>
                                 {installAddons}
                             </Message>
                         </div>
