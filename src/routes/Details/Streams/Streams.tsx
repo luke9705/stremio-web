@@ -192,7 +192,7 @@ const Streams = ({ streams, video, type, canMarkWatched, title, onBack, onEpisod
                 mobile && uhdCount > 0 ?
                     <div className={styles['uhd-notice']}>
                         <div className={styles['uhd-label']}>
-                            {showUhd ? `${uhdCount} 4K` : `${uhdCount} 4K hidden on this device`}
+                            {showUhd ? `${uhdCount} 4K/1440p` : `${uhdCount} 4K/1440p hidden on this device`}
                         </div>
                         <Button className={styles['uhd-toggle']} onClick={() => setShowUhd((value) => !value)}>
                             {showUhd ? 'Hide 4K' : 'Show 4K'}
