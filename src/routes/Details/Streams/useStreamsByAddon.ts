@@ -3,6 +3,7 @@
 import { useMemo } from 'react';
 import useModelState from 'stremio/common/useModelState';
 import { countHeavyStreams, isHeavyStream } from 'stremio/common/heavyStreams';
+import { sortByCompatibility } from 'stremio/common/streamCompatibility';
 
 type StreamGroup = {
     addon: Addon,
@@ -20,6 +21,8 @@ type StreamsByAddon = {
 type StreamsByAddonOptions = {
     // Drop 4K/1440p and HEVC streams from the list (mobile devices).
     hideHeavy?: boolean,
+    // Put likely direct-play streams first (mobile devices).
+    preferDirect?: boolean,
 };
 
 const mapTitles = (ctx: Ctx) => ({
@@ -28,7 +31,7 @@ const mapTitles = (ctx: Ctx) => ({
         .map(({ addon, title }) => ({ transportUrl: addon.transportUrl, title: title as string })),
 });
 
-const useStreamsByAddon = (streams: MetaDetails['streams'], { hideHeavy = false }: StreamsByAddonOptions = {}): StreamsByAddon => {
+const useStreamsByAddon = (streams: MetaDetails['streams'], { hideHeavy = false, preferDirect = false }: StreamsByAddonOptions = {}): StreamsByAddon => {
     const { titles } = useModelState({ model: 'ctx', action: null, map: mapTitles }) as ReturnType<typeof mapTitles>;
     return useMemo(() => {
         const groups: StreamGroup[] = [];
@@ -42,7 +45,8 @@ const useStreamsByAddon = (streams: MetaDetails['streams'], { hideHeavy = false 
                 const name = titles.find(({ transportUrl }) => transportUrl === addon.transportUrl)?.title ?? addon.manifest.name;
                 const readyStreams = content.content as Stream[];
                 hiddenCount += countHeavyStreams(readyStreams);
-                const streams = hideHeavy ? readyStreams.filter((stream) => !isHeavyStream(stream)) : readyStreams;
+                const filtered = hideHeavy ? readyStreams.filter((stream) => !isHeavyStream(stream)) : readyStreams;
+                const streams = preferDirect ? sortByCompatibility(filtered) : filtered;
                 if (streams.length > 0) {
                     groups.push({ addon, name, streams });
                     total += streams.length;
@@ -56,7 +60,7 @@ const useStreamsByAddon = (streams: MetaDetails['streams'], { hideHeavy = false 
             total,
             hiddenCount,
         };
-    }, [streams, titles, hideHeavy]);
+    }, [streams, titles, hideHeavy, preferDirect]);
 };
 
 export type { StreamGroup };

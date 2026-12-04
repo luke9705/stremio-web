@@ -12,6 +12,7 @@ import useToast from 'stremio/common/Toast/useToast';
 import ensureVideoDownloadUrl from 'stremio/common/ensureVideoDownloadUrl';
 import { useCore } from 'stremio/core';
 import useRowMenu from 'stremio/common/useRowMenu';
+import { streamCompatibility } from 'stremio/common/streamCompatibility';
 import useStreamPlay from './useStreamPlay';
 import styles from './Stream.less';
 
@@ -52,6 +53,7 @@ const Stream = ({ className, stream, playerType, downloadsEnabled, streamingServ
     const externalPlayer = stream.deepLinks?.externalPlayer;
     const name = stream.name || addonName;
     const lastUsed = stream.lastUsed === true;
+    const compatibility = streamCompatibility(stream);
     const progress = typeof stream.progress === 'number' && stream.progress > 0 ? stream.progress : null;
     const thumbnail = typeof stream.thumbnail === 'string' && stream.thumbnail.length > 0 ? stream.thumbnail : null;
     const downloadLink = useMemo(() => {
@@ -136,6 +138,14 @@ const Stream = ({ className, stream, playerType, downloadsEnabled, streamingServ
                             :
                             null
                     }
+                    {
+                        compatibility !== 'unknown' ?
+                            <div className={classNames(styles['compat'], styles[compatibility])} title={compatibility === 'direct' ? 'Plays without transcoding' : 'Needs transcoding'}>
+                                {compatibility === 'direct' ? 'DIRECT' : 'TRANSCODE'}
+                            </div>
+                            :
+                            null
+                    }
                 </div>
                 {
                     stream.description ?
@@ -155,7 +165,7 @@ const Stream = ({ className, stream, playerType, downloadsEnabled, streamingServ
             </div>
             {children}
         </Button>
-    ), [lastUsed, card, addonName, href, target, download, onClick, thumbnail, name, stream.description, progress, external, t]);
+    ), [lastUsed, compatibility, card, addonName, href, target, download, onClick, thumbnail, name, stream.description, progress, external, t]);
 
     const renderMenu = useCallback(() => (
         <div className={styles['menu']} {...menuProps}>
