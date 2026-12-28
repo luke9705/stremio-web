@@ -8,6 +8,9 @@ const HEVC_TYPES = [
     'video/mp4; codecs="hev1.1.6.L120.B0"',
 ];
 const H264_TYPE = 'video/mp4; codecs="avc1.640033"';
+const PHILIPS_TITAN_UA = /OMI\/4\.24|TV_NT72690_2024|32PHS6009\/12/i;
+const isPhilipsTitan = (): boolean =>
+    typeof navigator !== 'undefined' && PHILIPS_TITAN_UA.test(navigator.userAgent || '');
 
 // Bitrates chosen to represent a typical stream at each resolution.
 const PROBES = {
@@ -30,6 +33,10 @@ let hevcSupport: boolean | null = null;
 export const supportsHevc = (): boolean => {
     if (typeof window === 'undefined' || typeof document === 'undefined') {
         return true;
+    }
+
+    if (isPhilipsTitan()) {
+        return false;
     }
 
     if (hevcSupport !== null) {
@@ -70,6 +77,10 @@ const guessCapabilities = (): DeviceCapabilities => ({
 type DecodingInfo = { supported?: boolean, smooth?: boolean };
 
 export const probeCapabilities = async (): Promise<DeviceCapabilities> => {
+    if (isPhilipsTitan()) {
+        return { uhd: false, hevc: false, measured: false };
+    }
+
     const fallback = guessCapabilities();
     const mediaCapabilities = (navigator as Navigator & {
         mediaCapabilities?: { decodingInfo?: (config: unknown) => Promise<DecodingInfo> };

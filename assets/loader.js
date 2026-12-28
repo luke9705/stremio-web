@@ -727,3 +727,192 @@
 
     init();
 })();
+
+;(function () {
+    'use strict';
+
+    if (typeof window === 'undefined' || typeof document === 'undefined' || typeof navigator === 'undefined') {
+        return;
+    }
+
+    // Only the Philips Titan CE-HTML TV browser (OMI/4.24, TV_NT72690_2024,
+    // 32PHS6009/12). Other devices keep their normal playback path.
+    var ua = navigator.userAgent || '';
+    if (!/(?:OMI\/4\.24|TV_NT72690_2024|32PHS6009\/12)/i.test(ua)) {
+        return;
+    }
+    if (window.__stremioPhilipsTitanCompat) {
+        return;
+    }
+    window.__stremioPhilipsTitanCompat = true;
+
+    function forcePlayerHash(hash) {
+        if (typeof hash !== 'string' || hash.length === 0) {
+            return hash;
+        }
+        var raw = hash.charAt(0) === '#' ? hash.slice(1) : hash;
+        var qIndex = raw.indexOf('?');
+        var path = qIndex === -1 ? raw : raw.slice(0, qIndex);
+        if (!/^\/player(?:\/|$)/.test(path)) {
+            return hash;
+        }
+        try {
+            var params = new URLSearchParams(qIndex === -1 ? '' : raw.slice(qIndex + 1));
+            params.set('forceTranscoding', '1');
+            return '#' + path + '?' + params.toString();
+        } catch (e) {
+            return hash;
+        }
+    }
+
+    function rewriteHashLocation() {
+        try {
+            var next = forcePlayerHash(window.location.hash);
+            if (next !== window.location.hash) {
+                window.history.replaceState(window.history.state, '', next);
+            }
+        } catch (e) {}
+    }
+
+    function rewriteHlsUrl(raw) {
+        if (typeof raw !== 'string' || raw.indexOf('/hlsv2/') === -1) {
+            return raw;
+        }
+        try {
+            var url = new URL(raw, window.location.href);
+            if (url.pathname.indexOf('/hlsv2/') === -1) {
+                return raw;
+            }
+            if (/\/hlsv2\/(?:probe|hwaccel-profiler)(?:\/|$)/.test(url.pathname)) {
+                return raw;
+            }
+            var params = new URLSearchParams(url.search);
+            params.set('forceTranscoding', '1');
+            params.delete('videoCodecs');
+            params.append('videoCodecs', 'h264');
+            params.delete('audioCodecs');
+            params.append('audioCodecs', 'aac');
+            params.set('maxAudioChannels', '2');
+            params.set('maxWidth', '1920');
+            url.search = params.toString();
+            return url.toString();
+        } catch (e) {
+            return raw;
+        }
+    }
+
+    function restrictMediaType(type) {
+        if (typeof type !== 'string') {
+            return null;
+        }
+        var lower = type.toLowerCase();
+        var index = lower.indexOf('codecs=');
+        if (index === -1) {
+            return null;
+        }
+        var codecs = lower.slice(index);
+        if (/(?:hev1|hvc1|h\.?265|hevc|x265|vp0?8|vp0?9|av01|ac-3|ec-3|dts|opus|vorbis|flac|mp3)/.test(codecs)) {
+            return '';
+        }
+        if (/(?:avc1|avc3|h\.?264|mp4a|aac)/.test(codecs)) {
+            return 'probably';
+        }
+        return '';
+    }
+
+    // The TV browser overclaims HEVC/VP9 etc. Make codec detection report only
+    // H.264 video and AAC audio for this device.
+    try {
+        var origCanPlayType = HTMLMediaElement.prototype.canPlayType;
+        HTMLMediaElement.prototype.canPlayType = function (type) {
+            var forced = restrictMediaType(type);
+            return forced === null ? origCanPlayType.call(this, type) : forced;
+        };
+    } catch (e) {}
+    try {
+        if (window.MediaSource && typeof window.MediaSource.isTypeSupported === 'function') {
+            var origIsTypeSupported = window.MediaSource.isTypeSupported;
+            window.MediaSource.isTypeSupported = function (type) {
+                var forced = restrictMediaType(type);
+                return forced === null ? origIsTypeSupported.call(this, type) : forced !== '';
+            };
+        }
+    } catch (e) {}
+
+    // Keep the stock Player query override working without rebuilding the app.
+    rewriteHashLocation();
+    try {
+        var pushState = window.history.pushState;
+        var replaceState = window.history.replaceState;
+        window.history.pushState = function (state, title, url) {
+            if (typeof url === 'string' && url.indexOf('#') !== -1) {
+                var hashIndex = url.indexOf('#');
+                url = url.slice(0, hashIndex) + forcePlayerHash(url.slice(hashIndex));
+            }
+            return pushState.call(this, state, title, url);
+        };
+        window.history.replaceState = function (state, title, url) {
+            if (typeof url === 'string' && url.indexOf('#') !== -1) {
+                var hashIndex = url.indexOf('#');
+                url = url.slice(0, hashIndex) + forcePlayerHash(url.slice(hashIndex));
+            }
+            return replaceState.call(this, state, title, url);
+        };
+    } catch (e) {}
+    window.addEventListener('hashchange', rewriteHashLocation);
+    window.addEventListener('popstate', rewriteHashLocation);
+
+    // Force H264/AAC/<=1080p on every HLSv2 request: master, variant/audio
+    // playlists and segments, including hls.js XHRs and native video src.
+    try {
+        var origOpen = XMLHttpRequest.prototype.open;
+        XMLHttpRequest.prototype.open = function () {
+            var args = Array.prototype.slice.call(arguments);
+            if (args.length > 1 && typeof args[1] === 'string') {
+                args[1] = rewriteHlsUrl(args[1]);
+            }
+            return origOpen.apply(this, args);
+        };
+    } catch (e) {}
+    if (typeof window.fetch === 'function') {
+        try {
+            var origFetch = window.fetch;
+            window.fetch = function (input, init) {
+                try {
+                    if (typeof input === 'string') {
+                        input = rewriteHlsUrl(input);
+                    } else if (input && typeof input.url === 'string') {
+                        var next = rewriteHlsUrl(input.url);
+                        if (next !== input.url) {
+                            input = new Request(next, input);
+                        }
+                    }
+                } catch (e) {}
+                return origFetch.call(this, input, init);
+            };
+        } catch (e) {}
+    }
+    try {
+        var srcDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
+        if (srcDesc && typeof srcDesc.set === 'function') {
+            Object.defineProperty(HTMLMediaElement.prototype, 'src', {
+                configurable: true,
+                enumerable: srcDesc.enumerable,
+                get: srcDesc.get,
+                set: function (value) {
+                    return srcDesc.set.call(this, typeof value === 'string' ? rewriteHlsUrl(value) : value);
+                }
+            });
+        }
+    } catch (e) {}
+    try {
+        var origSetAttribute = Element.prototype.setAttribute;
+        Element.prototype.setAttribute = function (name, value) {
+            if (typeof value === 'string' && String(name).toLowerCase() === 'src' &&
+                this && (this.tagName === 'VIDEO' || this.tagName === 'SOURCE')) {
+                value = rewriteHlsUrl(value);
+            }
+            return origSetAttribute.call(this, name, value);
+        };
+    } catch (e) {}
+})();

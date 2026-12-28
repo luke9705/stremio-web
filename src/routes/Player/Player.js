@@ -49,6 +49,9 @@ const screenSizes = require('stremio/common/screen-sizes.less');
 
 const GAMEPAD_HANDLER_ID = 'player';
 
+const PHILIPS_TITAN_UA = /OMI\/4\.24|TV_NT72690_2024|32PHS6009\/12/i;
+const isPhilipsTitanBrowser = () => typeof navigator !== 'undefined' && PHILIPS_TITAN_UA.test(navigator.userAgent || '');
+
 const CAST_DEVICES_REFRESH_INTERVAL = 5000;
 const TORRENT_METADATA_TIMEOUT_MS = 5000;
 
@@ -75,6 +78,7 @@ const Player = () => {
     const forceTranscoding = React.useMemo(() => {
         return queryParams.has('forceTranscoding');
     }, [queryParams]);
+    const philipsCompat = React.useMemo(() => isPhilipsTitanBrowser(), []);
     const profile = useProfile();
     const [player, videoParamsChanged, streamStateChanged, timeChanged, seek, pausedChanged, ended, nextVideo, syncSubtitles] = usePlayer(urlParams);
     const [settings] = useSettings();
@@ -620,8 +624,10 @@ const Player = () => {
                     player.libraryItem.state.timeOffset
                     :
                     0,
-                forceTranscoding: forceTranscoding || casting,
-                maxAudioChannels: settings.surroundSound ? 32 : 2,
+                forceTranscoding: forceTranscoding || casting || philipsCompat,
+                maxAudioChannels: philipsCompat ? 2 : settings.surroundSound ? 32 : 2,
+                audioCodecs: philipsCompat ? ['aac'] : undefined,
+                videoCodecs: philipsCompat ? ['h264'] : undefined,
                 audioPassthrough: platform.shell.capabilities.audioPassthrough ? settings.audioPassthrough : undefined,
                 hardwareDecoding: settings.hardwareDecoding,
                 assSubtitlesStyling: settings.assSubtitlesStyling,
@@ -642,7 +648,7 @@ const Player = () => {
                 shellTransport: platform.shell.active ? platform.shell : null,
             });
         }
-    }, [streamingServer.baseUrl, player.selected, player.stream, streamSubtitles, forceTranscoding, casting, cancelKeyboardSeek, waitingForTorrentEpisode]);
+    }, [streamingServer.baseUrl, player.selected, player.stream, streamSubtitles, forceTranscoding, casting, philipsCompat, cancelKeyboardSeek, waitingForTorrentEpisode]);
 
     React.useEffect(() => {
         !seeking && timeChanged(video.state.time, video.state.duration, video.state.manifest?.name);
