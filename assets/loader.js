@@ -422,3 +422,729 @@
         } catch (e) {}
     }
 })();
+
+;(function () {
+    'use strict';
+
+    if (typeof window === 'undefined' || typeof document === 'undefined') {
+        return;
+    }
+    if (window.__stremioAccountQrInstalled || document.getElementById('stremio-account-qr')) {
+        return;
+    }
+    window.__stremioAccountQrInstalled = true;
+
+    var LINK_ORIGIN = 'https://link.stremio.com';
+    var LINK_API = LINK_ORIGIN + '/api/v2/';
+    var POLL_INTERVAL_MS = 3000;
+    var SESSION_TTL_MS = 4 * 60 * 1000;
+    var MAX_POLLS = 80;
+    var REQUEST_TIMEOUT_MS = 10000;
+    var RETRY_DELAY_MS = 6000;
+    var AUTH_WAIT_MS = 20000;
+    var PANEL_ID = 'stremio-account-qr';
+    var STYLE_ID = 'stremio-account-qr-styles';
+
+    var panel = null;
+    var els = null;
+    var qrTarget = '';
+    var current = null;
+    var sessionCounter = 0;
+    var syncScheduled = false;
+    var observer = null;
+
+    function injectStyles() {
+        if (document.getElementById(STYLE_ID)) {
+            return;
+        }
+        var style = document.createElement('style');
+        style.id = STYLE_ID;
+        style.textContent = [
+            '#' + PANEL_ID + ' { box-sizing: border-box; width: 100%; margin-top: 1rem; padding: .85rem 1rem; border: 1px solid var(--overlay-color, rgba(255,255,255,.18)); border-radius: var(--border-radius, .75rem); background: var(--surface-background-color, var(--overlay-color, rgba(255,255,255,.08))); color: var(--foreground-color-primary, var(--primary-foreground-color, #fff)); font-family: inherit; text-align: left; }',
+            '#' + PANEL_ID + ' *, #' + PANEL_ID + ' *::before, #' + PANEL_ID + ' *::after { box-sizing: border-box; }',
+            '#' + PANEL_ID + ' [hidden] { display: none !important; }',
+            '#' + PANEL_ID + ' .saqr-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: .65rem; }',
+            '#' + PANEL_ID + ' .saqr-title { flex: 1 1 auto; min-width: 0; font-size: 1rem; font-weight: 700; line-height: 1.25; }',
+            '#' + PANEL_ID + ' .saqr-refresh { flex: none; margin-left: .75rem; padding: .35rem .75rem; border: 1px solid currentColor; border-radius: 999px; background: transparent; color: inherit; font: inherit; font-size: .85rem; font-weight: 600; line-height: 1.2; cursor: pointer; }',
+            '#' + PANEL_ID + ' .saqr-refresh:disabled { opacity: .45; cursor: default; }',
+            '#' + PANEL_ID + ' .saqr-content { display: flex; align-items: center; }',
+            '#' + PANEL_ID + ' .saqr-qr-wrap { flex: none; width: 8rem; height: 8rem; margin-right: .9rem; padding: .3rem; border-radius: .5rem; background: #fff; color: #1a1a1a; display: flex; align-items: center; justify-content: center; overflow: hidden; }',
+            '#' + PANEL_ID + ' .saqr-qr { display: block; width: 100%; height: 100%; object-fit: contain; }',
+            '#' + PANEL_ID + ' .saqr-qr-placeholder { padding: .25rem; font-size: .8rem; line-height: 1.25; text-align: center; }',
+            '#' + PANEL_ID + ' .saqr-details { flex: 1 1 auto; min-width: 0; }',
+            '#' + PANEL_ID + ' .saqr-status { font-size: .95rem; line-height: 1.3; opacity: .94; overflow-wrap: break-word; }',
+            '#' + PANEL_ID + ' .saqr-code-line { display: flex; align-items: baseline; flex-wrap: wrap; margin-top: .45rem; }',
+            '#' + PANEL_ID + ' .saqr-code-label { margin-right: .45rem; font-size: .75rem; letter-spacing: .06em; text-transform: uppercase; opacity: .65; }',
+            '#' + PANEL_ID + ' .saqr-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 1.45rem; line-height: 1.1; font-weight: 700; letter-spacing: .16em; user-select: all; }',
+            '#' + PANEL_ID + ' .saqr-link { display: inline-block; margin-top: .45rem; color: inherit; font-size: .86rem; line-height: 1.25; text-decoration: underline; overflow-wrap: anywhere; }',
+            '#' + PANEL_ID + ' .saqr-refresh:focus, #' + PANEL_ID + ' .saqr-link:focus { outline: var(--focus-outline-size, .2rem) solid currentColor; outline-offset: .15rem; }',
+            '@media (max-width: 380px) { #' + PANEL_ID + ' { padding: .7rem .75rem; } #' + PANEL_ID + ' .saqr-qr-wrap { width: 6.75rem; height: 6.75rem; margin-right: .65rem; } #' + PANEL_ID + ' .saqr-code { font-size: 1.2rem; } }'
+        ].join('\n');
+        (document.head || document.documentElement).appendChild(style);
+    }
+
+    function makeElement(tag, className, text) {
+        var el = document.createElement(tag);
+        if (className) {
+            el.className = className;
+        }
+        if (typeof text === 'string') {
+            el.textContent = text;
+        }
+        return el;
+    }
+
+    function createPanel() {
+        var root = makeElement('div');
+        root.id = PANEL_ID;
+        root.setAttribute('role', 'region');
+        root.setAttribute('aria-label', 'Stremio account sign-in with QR code');
+
+        var head = makeElement('div', 'saqr-head');
+        var title = makeElement('div', 'saqr-title', 'Sign in with QR code');
+        var refresh = makeElement('button', 'saqr-refresh', 'New code');
+        refresh.type = 'button';
+        refresh.disabled = true;
+        head.appendChild(title);
+        head.appendChild(refresh);
+
+        var content = makeElement('div', 'saqr-content');
+        var qrWrap = makeElement('div', 'saqr-qr-wrap');
+        var qr = document.createElement('img');
+        qr.className = 'saqr-qr';
+        qr.alt = 'QR code to sign in to your Stremio account';
+        qr.referrerPolicy = 'no-referrer';
+        qr.hidden = true;
+        var placeholder = makeElement('div', 'saqr-qr-placeholder', 'Loading QR…');
+        qrWrap.appendChild(qr);
+        qrWrap.appendChild(placeholder);
+
+        var details = makeElement('div', 'saqr-details');
+        var status = makeElement('div', 'saqr-status', 'Loading a sign-in code…');
+        status.setAttribute('role', 'status');
+        status.setAttribute('aria-live', 'polite');
+
+        var codeLine = makeElement('div', 'saqr-code-line');
+        codeLine.hidden = true;
+        var codeLabel = makeElement('span', 'saqr-code-label', 'Code');
+        var code = makeElement('span', 'saqr-code', '');
+        codeLine.appendChild(codeLabel);
+        codeLine.appendChild(code);
+
+        var link = makeElement('a', 'saqr-link', 'Open link.stremio.com');
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.referrerPolicy = 'no-referrer';
+        link.hidden = true;
+
+        details.appendChild(status);
+        details.appendChild(codeLine);
+        details.appendChild(link);
+        content.appendChild(qrWrap);
+        content.appendChild(details);
+        root.appendChild(head);
+        root.appendChild(content);
+
+        els = {
+            panel: root,
+            refresh: refresh,
+            qrWrap: qrWrap,
+            qr: qr,
+            placeholder: placeholder,
+            status: status,
+            codeLine: codeLine,
+            code: code,
+            link: link
+        };
+
+        qr.addEventListener('load', function () {
+            if (qrTarget && qr.getAttribute('src') === qrTarget) {
+                qr.hidden = false;
+                placeholder.hidden = true;
+            }
+        });
+        qr.addEventListener('error', function () {
+            if (qrTarget && qr.getAttribute('src') === qrTarget) {
+                qr.hidden = true;
+                placeholder.hidden = false;
+                placeholder.textContent = 'QR image unavailable. Use the link or code.';
+            }
+        });
+        refresh.addEventListener('click', function (event) {
+            if (event && typeof event.preventDefault === 'function') {
+                event.preventDefault();
+            }
+            if (current && current.phase === 'signing-in') {
+                return;
+            }
+            startSession();
+        });
+
+        return root;
+    }
+
+    function clearCodeUi() {
+        qrTarget = '';
+        els.qr.removeAttribute('src');
+        els.qr.hidden = true;
+        els.placeholder.hidden = false;
+        els.placeholder.textContent = 'Loading QR…';
+        els.status.textContent = '';
+        els.code.textContent = '';
+        els.codeLine.hidden = true;
+        els.link.removeAttribute('href');
+        els.link.hidden = true;
+    }
+
+    function renderLoading() {
+        if (!els) {
+            return;
+        }
+        clearCodeUi();
+        els.qrWrap.hidden = false;
+        els.placeholder.textContent = 'Loading QR…';
+        els.status.textContent = 'Loading a sign-in code…';
+        els.refresh.disabled = true;
+        els.refresh.textContent = 'New code';
+        els.panel.setAttribute('aria-busy', 'true');
+    }
+
+    function renderCode(session) {
+        if (!els || session !== current) {
+            return;
+        }
+        els.panel.setAttribute('aria-busy', 'false');
+        els.qrWrap.hidden = false;
+        els.placeholder.hidden = false;
+        els.placeholder.textContent = 'Loading QR…';
+        els.qr.hidden = true;
+        qrTarget = session.qr;
+        els.qr.setAttribute('src', session.qr);
+        if (els.qr.complete && els.qr.naturalWidth > 0) {
+            els.qr.hidden = false;
+            els.placeholder.hidden = true;
+        }
+        els.status.textContent = 'Scan with your phone camera, or open link.stremio.com and enter the code.';
+        els.code.textContent = session.code;
+        els.codeLine.hidden = false;
+        els.link.setAttribute('href', session.link);
+        els.link.hidden = false;
+        els.refresh.disabled = false;
+        els.refresh.textContent = 'New code';
+    }
+
+    function renderSigningIn() {
+        if (!els) {
+            return;
+        }
+        clearCodeUi();
+        els.qrWrap.hidden = true;
+        els.status.textContent = 'Approved. Signing in to Stremio…';
+        els.refresh.disabled = true;
+        els.refresh.textContent = 'New code';
+        els.panel.setAttribute('aria-busy', 'true');
+    }
+
+    function renderProblem(message, retryLabel) {
+        if (!els) {
+            return;
+        }
+        clearCodeUi();
+        els.qrWrap.hidden = true;
+        els.status.textContent = message;
+        els.refresh.disabled = false;
+        els.refresh.textContent = retryLabel || 'Try again';
+        els.panel.setAttribute('aria-busy', 'false');
+    }
+
+    function setStatus(message) {
+        if (els) {
+            els.status.textContent = message;
+        }
+    }
+
+    function isLoginRoute() {
+        var raw = String(window.location.hash || '').replace(/^#/, '');
+        if (!raw && window.location.pathname === '/intro') {
+            raw = '/intro' + (window.location.search || '');
+        }
+        var queryIndex = raw.indexOf('?');
+        var path = queryIndex === -1 ? raw : raw.slice(0, queryIndex);
+        if (path !== '/intro' && path !== '/intro/') {
+            return false;
+        }
+        var query = queryIndex === -1 ? '' : raw.slice(queryIndex + 1);
+        var form = null;
+        try {
+            form = new URLSearchParams(query).get('form');
+        } catch (e) {
+            var match = /(?:^|&)form=([^&]+)/.exec(query);
+            if (match) {
+                try {
+                    form = decodeURIComponent(match[1]);
+                } catch (decodeError) {
+                    form = match[1];
+                }
+            }
+        }
+        if (form === 'signup') {
+            return false;
+        }
+        if (form === 'login') {
+            return true;
+        }
+        // The Intro form can stay on login after the query param is removed
+        // or while switching via client-side routing. Prefer the visible form.
+        var options = findOptionsContainer();
+        return !!(options && findSignupButton(options));
+    }
+
+    function findOptionsContainer() {
+        var scopes = [];
+        var app = document.getElementById('app');
+        if (app) {
+            scopes.push(app);
+        }
+        scopes.push(document);
+        var i, j, intro, options;
+        for (i = 0; i < scopes.length; i++) {
+            var intros = scopes[i].querySelectorAll('[class*="intro-container"]');
+            for (j = 0; j < intros.length; j++) {
+                intro = intros[j];
+                options = intro.querySelector('[class*="options-container"]');
+                if (options) {
+                    return options;
+                }
+            }
+        }
+        return null;
+    }
+
+    function findSignupButton(options) {
+        var children = options.children || [];
+        for (var i = 0; i < children.length; i++) {
+            var className = children[i].getAttribute('class') || '';
+            if (className.indexOf('signup-form-button') !== -1) {
+                return children[i];
+            }
+        }
+        return null;
+    }
+
+    function detachPanel() {
+        if (panel && panel.parentNode) {
+            panel.parentNode.removeChild(panel);
+        }
+    }
+
+    function disposeSession(session) {
+        if (!session) {
+            return;
+        }
+        if (session.pollTimer) {
+            clearTimeout(session.pollTimer);
+            session.pollTimer = null;
+        }
+        if (session.authTimer) {
+            clearTimeout(session.authTimer);
+            session.authTimer = null;
+        }
+        session.alive = false;
+        if (session.controller) {
+            try {
+                session.controller.abort();
+            } catch (e) {}
+        }
+        if (session === current) {
+            current = null;
+        }
+    }
+
+    function failSession(session, message, phase) {
+        if (session !== current) {
+            return;
+        }
+        if (session.pollTimer) {
+            clearTimeout(session.pollTimer);
+            session.pollTimer = null;
+        }
+        if (session.authTimer) {
+            clearTimeout(session.authTimer);
+            session.authTimer = null;
+        }
+        session.alive = false;
+        session.phase = phase || 'error';
+        session.code = '';
+        session.link = '';
+        session.qr = '';
+        if (session.controller) {
+            try {
+                session.controller.abort();
+            } catch (e) {}
+        }
+        renderProblem(message, session.phase === 'expired' ? 'New code' : 'Try again');
+    }
+
+    function normalizeCode(value) {
+        if (typeof value !== 'string') {
+            return '';
+        }
+        var code = value.trim().toUpperCase();
+        return /^[A-Z0-9]{3,32}$/.test(code) ? code : '';
+    }
+
+    function officialLink(raw, code) {
+        var fallback = code ? LINK_ORIGIN + '/' + encodeURIComponent(code) : '';
+        if (typeof raw !== 'string' || !raw) {
+            return fallback;
+        }
+        try {
+            var url = new URL(raw, LINK_ORIGIN);
+            if (
+                url.protocol === 'https:' &&
+                url.hostname === 'link.stremio.com' &&
+                url.port === '' &&
+                !url.username &&
+                !url.password &&
+                url.pathname === '/' + code
+            ) {
+                return url.href;
+            }
+        } catch (e) {}
+        return fallback;
+    }
+
+    function officialQr(raw, link) {
+        var fallback = link ? LINK_ORIGIN + '/qr?data=' + encodeURIComponent(link) : '';
+        if (typeof raw !== 'string' || !raw) {
+            return fallback;
+        }
+        try {
+            var url = new URL(raw, LINK_ORIGIN);
+            if (
+                url.protocol === 'https:' &&
+                url.hostname === 'link.stremio.com' &&
+                url.port === '' &&
+                !url.username &&
+                !url.password &&
+                url.pathname === '/qr'
+            ) {
+                return url.href;
+            }
+        } catch (e) {}
+        return fallback;
+    }
+
+    function usableToken(value) {
+        return typeof value === 'string' && value.length > 0 && value.length <= 8192 && !/\s/.test(value);
+    }
+
+    function requestJson(url, sessionSignal) {
+        return new Promise(function (resolve, reject) {
+            if (typeof fetch !== 'function') {
+                reject(new Error('fetch unavailable'));
+                return;
+            }
+            if (sessionSignal && sessionSignal.aborted) {
+                reject(new Error('aborted'));
+                return;
+            }
+            var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            var timer = null;
+            var onAbort = function () {
+                if (controller) {
+                    controller.abort();
+                }
+            };
+            if (sessionSignal) {
+                sessionSignal.addEventListener('abort', onAbort, { once: true });
+            }
+            if (controller) {
+                timer = setTimeout(function () {
+                    controller.abort();
+                }, REQUEST_TIMEOUT_MS);
+            }
+            function cleanup() {
+                if (timer) {
+                    clearTimeout(timer);
+                }
+                if (sessionSignal) {
+                    try {
+                        sessionSignal.removeEventListener('abort', onAbort);
+                    } catch (e) {}
+                }
+            }
+            fetch(url, {
+                method: 'GET',
+                cache: 'no-store',
+                credentials: 'omit',
+                referrerPolicy: 'no-referrer',
+                signal: controller ? controller.signal : undefined
+            }).then(function (response) {
+                if (!response.ok) {
+                    throw new Error('http error');
+                }
+                return response.json();
+            }).then(function (data) {
+                cleanup();
+                resolve(data);
+            }, function (error) {
+                cleanup();
+                reject(error);
+            });
+        });
+    }
+
+    function schedulePoll(session, delay) {
+        if (session !== current || !session.alive || session.phase !== 'waiting') {
+            return;
+        }
+        if (session.pollTimer) {
+            clearTimeout(session.pollTimer);
+        }
+        session.pollTimer = setTimeout(function () {
+            session.pollTimer = null;
+            poll(session);
+        }, delay);
+    }
+
+    function poll(session) {
+        if (session !== current || !session.alive || session.phase !== 'waiting') {
+            return;
+        }
+        if (!isLoginRoute()) {
+            detachPanel();
+            disposeSession(session);
+            return;
+        }
+        if (Date.now() >= session.expiresAt || session.polls >= MAX_POLLS) {
+            failSession(session, 'This QR code has expired. Select New code to continue.', 'expired');
+            return;
+        }
+        session.polls += 1;
+        var url = LINK_API + 'read?type=Read&code=' + encodeURIComponent(session.code);
+        requestJson(url, session.controller ? session.controller.signal : null).then(function (data) {
+            if (session !== current || !session.alive || session.phase !== 'waiting') {
+                return;
+            }
+            var result = data && data.result;
+            var error = data && data.error;
+            if (result && typeof result.authKey === 'string' && result.authKey) {
+                if (!usableToken(result.authKey)) {
+                    failSession(session, 'The sign-in response was invalid. Select New code and try again.');
+                    return;
+                }
+                session.consecutiveErrors = 0;
+                session.phase = 'signing-in';
+                session.code = '';
+                session.link = '';
+                session.qr = '';
+                renderSigningIn();
+                submitToken(session, result.authKey);
+                return;
+            }
+            session.consecutiveErrors = 0;
+            if (error) {
+                var errorCode = typeof error.code === 'number' ? error.code : Number(error.code);
+                if (errorCode !== 101) {
+                    failSession(session, 'This QR code is no longer valid. Select New code to continue.', 'expired');
+                    return;
+                }
+            }
+            schedulePoll(session, POLL_INTERVAL_MS);
+        }, function () {
+            if (session !== current || !session.alive || session.phase !== 'waiting') {
+                return;
+            }
+            session.consecutiveErrors = (session.consecutiveErrors || 0) + 1;
+            if (session.consecutiveErrors >= 3) {
+                failSession(session, 'Connection problem while waiting for sign-in. Select Try again.');
+                return;
+            }
+            setStatus('Connection problem. Still trying…');
+            schedulePoll(session, RETRY_DELAY_MS);
+        });
+    }
+
+    function waitForAuth(session) {
+        var deadline = Date.now() + AUTH_WAIT_MS;
+        function check() {
+            if (session !== current || !session.alive || session.phase !== 'signing-in') {
+                return;
+            }
+            var core = window.core;
+            if (!core || typeof core.getState !== 'function') {
+                failSession(session, 'Sign-in could not complete. Select New code and try again.');
+                return;
+            }
+            Promise.resolve().then(function () {
+                return core.getState('ctx');
+            }).then(function (ctx) {
+                if (session !== current || !session.alive) {
+                    return;
+                }
+                if (ctx && ctx.profile && ctx.profile.auth) {
+                    session.phase = 'done';
+                    setStatus('Signed in. Loading your Stremio account…');
+                    return;
+                }
+                if (Date.now() >= deadline) {
+                    failSession(session, 'Sign-in did not complete. Select New code and try again.');
+                    return;
+                }
+                session.authTimer = setTimeout(check, 500);
+            }, function () {
+                if (session !== current || !session.alive) {
+                    return;
+                }
+                if (Date.now() >= deadline) {
+                    failSession(session, 'Sign-in did not complete. Select New code and try again.');
+                    return;
+                }
+                session.authTimer = setTimeout(check, 500);
+            });
+        }
+        check();
+    }
+
+    function submitToken(session, token) {
+        var core = window.core;
+        if (!core || typeof core.dispatch !== 'function') {
+            failSession(session, 'Stremio is not ready to sign in yet. Select New code and try again.');
+            return;
+        }
+        var dispatched;
+        try {
+            dispatched = core.dispatch({
+                action: 'Ctx',
+                args: {
+                    action: 'Authenticate',
+                    args: {
+                        type: 'LoginWithToken',
+                        token: token
+                    }
+                }
+            });
+        } catch (e) {
+            failSession(session, 'Sign-in could not start. Select New code and try again.');
+            return;
+        }
+        Promise.resolve(dispatched).then(function () {
+            if (session !== current || !session.alive) {
+                return;
+            }
+            waitForAuth(session);
+        }, function () {
+            if (session !== current || !session.alive) {
+                return;
+            }
+            failSession(session, 'Sign-in could not complete. Select New code and try again.');
+        });
+    }
+
+    function startSession() {
+        if (current) {
+            disposeSession(current);
+        }
+        var session = {
+            id: ++sessionCounter,
+            alive: true,
+            phase: 'creating',
+            controller: typeof AbortController !== 'undefined' ? new AbortController() : null,
+            code: '',
+            link: '',
+            qr: '',
+            expiresAt: 0,
+            polls: 0,
+            consecutiveErrors: 0,
+            pollTimer: null,
+            authTimer: null
+        };
+        current = session;
+        renderLoading();
+        var signal = session.controller ? session.controller.signal : null;
+        requestJson(LINK_API + 'create?type=Create', signal).then(function (data) {
+            if (session !== current || !session.alive) {
+                return;
+            }
+            var result = data && data.result;
+            var code = normalizeCode(result && result.code);
+            var link = officialLink(result && result.link, code);
+            var qr = officialQr(result && result.qrcode, link);
+            if (!code || !link || !qr) {
+                failSession(session, 'Could not load a sign-in code. Select New code and try again.');
+                return;
+            }
+            session.code = code;
+            session.link = link;
+            session.qr = qr;
+            session.phase = 'waiting';
+            session.expiresAt = Date.now() + SESSION_TTL_MS;
+            session.polls = 0;
+            session.consecutiveErrors = 0;
+            renderCode(session);
+            schedulePoll(session, 2500);
+        }, function () {
+            if (session !== current || !session.alive) {
+                return;
+            }
+            failSession(session, 'Could not get a sign-in code. Check your connection and try again.');
+        });
+    }
+
+    function sync() {
+        syncScheduled = false;
+        if (!isLoginRoute()) {
+            detachPanel();
+            if (current) {
+                disposeSession(current);
+            }
+            return;
+        }
+        var options = findOptionsContainer();
+        if (!options) {
+            return;
+        }
+        if (!panel) {
+            panel = createPanel();
+        }
+        if (panel.parentNode !== options) {
+            var signupButton = findSignupButton(options);
+            if (signupButton && signupButton.parentNode === options) {
+                options.insertBefore(panel, signupButton);
+            } else {
+                options.appendChild(panel);
+            }
+        }
+        if (!current) {
+            startSession();
+        }
+    }
+
+    function scheduleSync() {
+        if (syncScheduled) {
+            return;
+        }
+        syncScheduled = true;
+        setTimeout(sync, 30);
+    }
+
+    function init() {
+        injectStyles();
+        window.addEventListener('hashchange', scheduleSync);
+        window.addEventListener('popstate', scheduleSync);
+        if (typeof MutationObserver !== 'undefined' && document.documentElement) {
+            observer = new MutationObserver(scheduleSync);
+            observer.observe(document.documentElement, { childList: true, subtree: true });
+        } else {
+            setInterval(scheduleSync, 1000);
+        }
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', scheduleSync);
+        } else {
+            scheduleSync();
+        }
+    }
+
+    init();
+})();
